@@ -104,4 +104,4 @@ def send_verification_email(to_email: str, token: str, nombre: str = "") -> bool
     if not settings.smtp_configured:
         logger.error(
             "SMTP/SendGrid no configurado (SMTP_HOST/USER/PASSWORD/EMAIL_FROM). "
-            "No se pudo enviar verificación a %s. Enlace de desarrollo: %s",
+            "No se pudo enviar verificación a %s. Enlace de desarrollo: %s
