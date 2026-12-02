@@ -1,17 +1,62 @@
 """
-Envío de correos electrónicos (SMTP / SendGrid).
+Envío de correos electrónicos (API HTTP SendGrid / SMTP).
 """
 from __future__ import annotations
 
+import json
 import logging
 import smtplib
+import urllib.error
+import urllib.request
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from typing import Optional
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+SENDGRID_API_URL = "https://api.sendgrid.com/v3/mail/send"
+
+
+def _send_via_sendgrid_api(to_email: str, subject: str, body_text: str, body_html: str) -> bool:
+    """Envía el correo usando la API REST de SendGrid por HTTPS (puerto 443)."""
+    payload = {
+        "personalizations": [{"to": [{"email": to_email}]}],
+        "from": {
+            "email": settings.EMAIL_FROM,
+            "name": settings.EMAIL_FROM_NAME,
+        },
+        "subject": subject,
+        "content": [
+            {"type": "text/plain", "value": body_text},
+            {"type": "text/html", "value": body_html},
+        ],
+    }
+
+    req = urllib.request.Request(
+        SENDGRID_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {settings.SMTP_PASSWORD.strip()}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            if resp.status in (200, 202):
+                logger.info("Correo de verificación enviado vía SendGrid API a %s", to_email)
+                return True
+            logger.error("SendGrid API devolvió estado inesperado %s para %s", resp.status, to_email)
+            return False
+    except urllib.error.HTTPError as e:
+        error_body = e.read().decode("utf-8", errors="replace")
+        logger.error("Error HTTP SendGrid (%s) enviando a %s: %s", e.code, to_email, error_body)
+        return False
+    except Exception as e:
+        logger.exception("Error conectando con SendGrid API para %s: %s", to_email, e)
+        return False
 
 
 def send_verification_email(to_email: str, token: str, nombre: str = "") -> bool:
@@ -58,30 +103,5 @@ def send_verification_email(to_email: str, token: str, nombre: str = "") -> bool
 
     if not settings.smtp_configured:
         logger.error(
-            "SMTP no configurado (SMTP_HOST/USER/PASSWORD/EMAIL_FROM). "
+            "SMTP/SendGrid no configurado (SMTP_HOST/USER/PASSWORD/EMAIL_FROM). "
             "No se pudo enviar verificación a %s. Enlace de desarrollo: %s",
-            to_email,
-            verify_url,
-        )
-        # En desarrollo sin SMTP, imprimir el enlace para pruebas locales
-        print(f"[DEV] Verificación para {to_email}: {verify_url}")
-        return False
-
-    try:
-        msg = MIMEMultipart("alternative")
-        msg["Subject"] = subject
-        msg["From"] = f"{settings.EMAIL_FROM_NAME} <{settings.EMAIL_FROM}>"
-        msg["To"] = to_email
-        msg.attach(MIMEText(body_text, "plain", "utf-8"))
-        msg.attach(MIMEText(body_html, "html", "utf-8"))
-
-        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=30) as server:
-            server.starttls()
-            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-            server.sendmail(settings.EMAIL_FROM, [to_email], msg.as_string())
-
-        logger.info("Correo de verificación enviado a %s", to_email)
-        return True
-    except Exception as e:
-        logger.exception("Error enviando correo de verificación a %s: %s", to_email, e)
-        return False
